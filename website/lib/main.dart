@@ -18,8 +18,14 @@ import 'pages/reports_page.dart';
 import 'pages/notifications_page.dart';
 import 'firebase_options.dart';
 
-/// Address of the computer running the Firebase emulators.
-/// Default keeps the normal PC workflow. For a phone on the same Wi-Fi run:
+/// Off by default: the app uses the REAL Firebase project (smart-tuba).
+/// To use the local emulators instead, run with:
+///   --dart-define=USE_EMULATOR=true
+const bool _useEmulator =
+    bool.fromEnvironment('USE_EMULATOR', defaultValue: false);
+
+/// Address of the computer running the emulators (only used when
+/// USE_EMULATOR=true). For a phone on the same Wi-Fi:
 ///   --dart-define=EMU_HOST=192.168.1.20
 const String _emuHost =
     String.fromEnvironment('EMU_HOST', defaultValue: '127.0.0.1');
@@ -31,8 +37,8 @@ Future<void> main() async {
     options: DefaultFirebaseOptions.currentPlatform,
   );
 
-  // Connect Flutter Web to the local Firebase emulators.
-  if (kIsWeb) {
+  // Emulators are opt-in only.
+  if (kIsWeb && _useEmulator) {
     FirebaseFirestore.instance.useFirestoreEmulator(
       _emuHost,
       8080,
