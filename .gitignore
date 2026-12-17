@@ -43,3 +43,10 @@ firebase-debug.log*
 firebase-debug.*.log
 firestore-debug.log
 firestore-debug.*.log
+
+# Emulator data and backups (local only, never upload)
+emulator-data*/
+emulator-backup-*/
+firebase-export-*/
+ml_backup_*/
+main_backup.cpp.txt
