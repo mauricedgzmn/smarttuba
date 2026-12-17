@@ -1,9 +1,11 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import '../data/mock_dashboard_data.dart' show DataSourceBadge, DataSourceType;
-import '../data/mock_prediction_data.dart';
 import '../models/prediction_result.dart';
 import '../widgets/app_shell.dart';
+import '../widgets/prediction_history_card.dart';
 
 class AiPredictionPage extends StatefulWidget {
   const AiPredictionPage({super.key});
@@ -16,8 +18,31 @@ class _AiPredictionPageState extends State<AiPredictionPage> {
   static const _green = Color(0xFF16A34A);
   static const _ink = Color(0xFF111827);
 
-  late final List<PredictionResult> _predictions = getPredictions();
-  int _selected = 0;
+  // Live document written by ml/live_predict.py (the only writer).
+  late final Stream<DocumentSnapshot<Map<String, dynamic>>> _liveStream =
+      FirebaseFirestore.instance
+          .collection('devices')
+          .doc('smarttuba-esp32-01')
+          .collection('prediction')
+          .doc('latest')
+          .snapshots();
+
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    // Re-check "is the live prediction stale?" every 30 seconds.
+    _tick = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
 
   Color _stageColor(FermentationStage s) {
     switch (s) {
@@ -29,6 +54,21 @@ class _AiPredictionPageState extends State<AiPredictionPage> {
         return const Color(0xFFB45309);
     }
   }
+
+  FermentationStage? _stageFromText(dynamic text) {
+    if (text is! String) return null;
+    switch (text.toLowerCase()) {
+      case 'fresh':
+        return FermentationStage.fresh;
+      case 'bahal':
+        return FermentationStage.bahal;
+      case 'bahalina':
+        return FermentationStage.bahalina;
+    }
+    return null;
+  }
+
+  double _num(dynamic v) => v is num ? v.toDouble() : 0.0;
 
   @override
   Widget build(BuildContext context) {
@@ -42,30 +82,24 @@ class _AiPredictionPageState extends State<AiPredictionPage> {
 
         return SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(hPad, 20, hPad, 40),
-          child: _predictions.isEmpty
-              ? _emptyState()
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _header(),
-                    const SizedBox(height: 14),
-                    _demoBanner(),
-                    const SizedBox(height: 16),
-                    _batchChips(),
-                    const SizedBox(height: 16),
-                    _resultCard(_predictions[_selected]),
-                    const SizedBox(height: 16),
-                    _importanceCard(_predictions[_selected]),
-                    const SizedBox(height: 16),
-                    _historyCard(_predictions[_selected]),
-                  ],
-                ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _header(),
+              const SizedBox(height: 14),
+              _pocBanner(),
+              const SizedBox(height: 16),
+              _liveSection(),
+              const SizedBox(height: 16),
+              const PredictionHistoryCard(),
+            ],
+          ),
         );
       }),
     );
   }
 
-  // ---------- Header / banner / chips ----------
+  // ---------- Header / banner ----------
   Widget _header() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -82,26 +116,28 @@ class _AiPredictionPageState extends State<AiPredictionPage> {
     );
   }
 
-  Widget _demoBanner() {
-    if (predictionDataSource == DataSourceType.live) {
-      return const SizedBox.shrink();
-    }
+  Widget _pocBanner() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         color: const Color(0xFFFEF3C7),
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Row(
+      child: const Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.info_outline, size: 18, color: Color(0xFFB45309)),
-          const SizedBox(width: 10),
-          const Expanded(
+          Icon(Icons.info_outline, size: 18, color: Color(0xFFB45309)),
+          SizedBox(width: 10),
+          Expanded(
             child: Text(
-              'Demo preview. The Random Forest model has not been trained yet. '
-              'All predictions, confidence values, and feature importances '
-              'on this page are placeholders for UI testing only.',
+              'Proof of concept. A Random Forest trained on this project\'s own '
+              'sensor data (one batch per stage). The live section below is '
+              'computed once a minute by a Python script on this computer; the '
+              'app only displays it. The pH probe was calibrated once with '
+              'pH 4.01 and 6.86 buffers, and its readings rise and '
+              'fall with temperature. These results are not validated. A live '
+              'prediction on a new sample is an untested use of the model and '
+              'may be wrong.',
               style: TextStyle(fontSize: 12.5, color: Color(0xFF92400E)),
             ),
           ),
@@ -110,33 +146,221 @@ class _AiPredictionPageState extends State<AiPredictionPage> {
     );
   }
 
-  Widget _batchChips() {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
+  // =====================================================================
+  // LIVE SECTION
+  // =====================================================================
+  Widget _sectionTitle(String title, String subtitle) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (var i = 0; i < _predictions.length; i++)
-          ChoiceChip(
-            label: Text(_predictions[i].batchName),
-            selected: i == _selected,
-            showCheckmark: false,
-            selectedColor: _green,
-            backgroundColor: Colors.white,
-            side: BorderSide(
-                color: i == _selected ? _green : Colors.grey.shade300),
-            labelStyle: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: i == _selected ? Colors.white : Colors.grey.shade700),
-            onSelected: (_) => setState(() => _selected = i),
-          ),
+        Text(title,
+            style: const TextStyle(
+                fontSize: 17, fontWeight: FontWeight.w700, color: _ink)),
+        const SizedBox(height: 2),
+        Text(subtitle,
+            style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
       ],
     );
   }
 
-  // ---------- Main result card ----------
-  Widget _resultCard(PredictionResult p) {
-    final color = _stageColor(p.stage);
+  Widget _liveMessage(IconData icon, String title, String body) {
+    return _card(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 24, color: Colors.grey.shade500),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    style: const TextStyle(
+                        fontSize: 14.5, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 4),
+                Text(body,
+                    style:
+                        TextStyle(fontSize: 12.5, color: Colors.grey.shade600)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _liveSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionTitle('Live prediction',
+            'Active batch of the ESP32, last 30 minutes of readings'),
+        const SizedBox(height: 10),
+        StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+          stream: _liveStream,
+          builder: (context, snap) {
+            if (snap.hasError) {
+              return _liveMessage(
+                Icons.error_outline,
+                'Could not read the live prediction',
+                'Check that the Firebase emulators are running.\n${snap.error}',
+              );
+            }
+            if (!snap.hasData) {
+              return _card(
+                child: const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(12),
+                    child: CircularProgressIndicator(strokeWidth: 3),
+                  ),
+                ),
+              );
+            }
+
+            final data = snap.data!.data();
+            if (data == null) {
+              return _liveMessage(
+                Icons.hourglass_empty,
+                'No live prediction yet',
+                'The prediction script has not written anything. Start it with: '
+                    'python ml\\live_predict.py',
+              );
+            }
+
+            final status = data['status'] as String? ?? '';
+            final at = (data['predictedAt'] as Timestamp?)?.toDate();
+            final stale = at == null ||
+                DateTime.now().difference(at) > const Duration(minutes: 3);
+
+            Widget body;
+            if (status == 'no_batch') {
+              body = _liveMessage(
+                Icons.inventory_2_outlined,
+                'No active batch',
+                'Create or select a batch so the ESP32 readings have somewhere '
+                    'to go. The prediction needs readings from the active batch.',
+              );
+            } else if (status == 'collecting') {
+              body = _collectingCard(data);
+            } else if (status == 'ok') {
+              body = _liveResultCard(data);
+            } else {
+              body = _liveMessage(
+                Icons.help_outline,
+                'Unknown status',
+                'The live document has status "$status".',
+              );
+            }
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (stale) ...[
+                  _staleBanner(at),
+                  const SizedBox(height: 10),
+                ],
+                body,
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _staleBanner(DateTime? at) {
+    final when = at == null
+        ? 'unknown time'
+        : DateFormat('MMM d, h:mm a').format(at.toLocal());
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEE2E2),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.warning_amber_rounded,
+              size: 18, color: Color(0xFFB91C1C)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'This prediction is old (last update $when). The prediction '
+              'script may have stopped, so the values below are not current.',
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF991B1B)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _collectingCard(Map<String, dynamic> data) {
+    final count = _num(data['readingCount']).round();
+    final min = _num(data['minReadings']).round();
+    final window = _num(data['windowMinutes']).round();
+    final name = data['batchName'] as String? ?? 'Active batch';
+    final double fraction =
+        min == 0 ? 0.0 : (count / min).clamp(0.0, 1.0).toDouble();
+
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Expanded(
+              child: Text(name,
+                  style: const TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w700)),
+            ),
+            _badge(),
+          ]),
+          const SizedBox(height: 10),
+          const Text('Collecting data',
+              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          Text(
+            '$count of $min readings in the last $window minutes. A prediction '
+            'needs at least $min readings. If the ESP32 is off or posting to '
+            'another batch, this will not fill up.',
+            style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+              value: fraction,
+              minHeight: 10,
+              backgroundColor: Colors.grey.shade200,
+              valueColor: const AlwaysStoppedAnimation(_green),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _liveResultCard(Map<String, dynamic> data) {
+    final stage = _stageFromText(data['predictedStage']);
+    if (stage == null) {
+      return _liveMessage(
+        Icons.help_outline,
+        'Unreadable prediction',
+        'The live document has no valid predicted stage.',
+      );
+    }
+
+    final color = _stageColor(stage);
+    final double agreement =
+        _num(data['confidence']).clamp(0.0, 1.0).toDouble();
+    final name = data['batchName'] as String? ?? 'Active batch';
+    final savedStage = _stageFromText(data['savedStage']);
+    final matches = data['matchesSavedStage'] == true;
+    final at = (data['predictedAt'] as Timestamp?)?.toDate();
+    final count = _num(data['readingCount']).round();
+    final window = _num(data['windowMinutes']).round();
 
     final ring = Column(children: [
       SizedBox(
@@ -145,24 +369,28 @@ class _AiPredictionPageState extends State<AiPredictionPage> {
         child: Stack(alignment: Alignment.center, children: [
           SizedBox.expand(
             child: CircularProgressIndicator(
-              value: p.confidence,
+              value: agreement,
               strokeWidth: 10,
               backgroundColor: color.withOpacity(0.15),
               valueColor: AlwaysStoppedAnimation(color),
             ),
           ),
           Column(mainAxisSize: MainAxisSize.min, children: [
-            Text('${(p.confidence * 100).round()}%',
+            Text('${(agreement * 100).round()}%',
                 style: const TextStyle(
                     fontSize: 24, fontWeight: FontWeight.w700, color: _ink)),
-            Text('confidence',
+            Text('tree agreement',
                 style: TextStyle(fontSize: 10.5, color: Colors.grey.shade600)),
           ]),
         ]),
       ),
       const SizedBox(height: 10),
-      const Text('Prediction Confidence',
-          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+      const Text('Share of trees voting for this stage',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+      const SizedBox(height: 2),
+      Text('Not a measured accuracy',
+          style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
     ]);
 
     final result = Column(
@@ -170,16 +398,18 @@ class _AiPredictionPageState extends State<AiPredictionPage> {
       children: [
         _tile(
           'Predicted Stage',
-          p.stage.label,
-          subtitle: p.stage.description,
+          stage.label,
+          subtitle: stage.description,
           color: color,
         ),
         const SizedBox(height: 12),
         _tile(
-          'Quality Classification',
-          p.stage.qualityLabel,
-          subtitle: 'Per classification rules (Table 1)',
-          color: _green,
+          'Stage saved on this batch',
+          savedStage?.label ?? 'Not set',
+          subtitle: matches
+              ? 'Prediction agrees with the saved label'
+              : 'Prediction differs from the saved label',
+          color: matches ? _green : const Color(0xFFB45309),
         ),
       ],
     );
@@ -193,26 +423,46 @@ class _AiPredictionPageState extends State<AiPredictionPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Model Input Features',
-              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+          Text('Model input (last $window min)',
+              style:
+                  const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
           const SizedBox(height: 10),
-          for (final f in p.inputs)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(children: [
-                Expanded(
-                  child: Text(f.label,
-                      style: TextStyle(
-                          fontSize: 12.5, color: Colors.grey.shade600)),
-                ),
-                Text(f.value,
-                    style: const TextStyle(
-                        fontSize: 12.5, fontWeight: FontWeight.w600)),
-              ]),
-            ),
+          _kv('Mean temperature',
+              '${_num(data['meanTemperature']).toStringAsFixed(1)} °C'),
+          _kv('Mean pH', _num(data['meanPh']).toStringAsFixed(2)),
+          _kv('pH variation', _num(data['phVariation']).toStringAsFixed(3)),
+          _kv('pH slope per hour',
+              _num(data['phSlopePerHour']).toStringAsFixed(3)),
+          _kv('Readings used', '$count'),
         ],
       ),
     );
+
+    // Tree votes per stage.
+    final probs = (data['probabilities'] as Map?) ?? {};
+    final voteRows = <Widget>[];
+    for (final s in FermentationStage.values) {
+      final key = s.name; // fresh / bahal / bahalina
+      final double p = _num(probs[key]).clamp(0.0, 1.0).toDouble();
+      voteRows.add(_barRow(
+        s.label,
+        p,
+        '${(p * 100).round()}%',
+        _stageColor(s),
+      ));
+    }
+
+    // Feature importance (percent, from the trained forest).
+    final imp = <MapEntry<String, double>>[];
+    final rawImp = (data['importances'] as Map?) ?? {};
+    rawImp.forEach((k, v) => imp.add(MapEntry(k.toString(), _num(v))));
+    imp.sort((a, b) => b.value.compareTo(a.value));
+    final maxImp =
+        imp.isEmpty ? 1.0 : (imp.first.value <= 0 ? 1.0 : imp.first.value);
+
+    final accuracy = _num(data['testAccuracy']);
+    final testWindows = _num(data['testWindows']).round();
+    final trainedAt = data['modelTrainedAt'] as String? ?? '';
 
     return _card(
       child: Column(
@@ -233,18 +483,20 @@ class _AiPredictionPageState extends State<AiPredictionPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(p.batchName,
+                  Text(name,
                       style: const TextStyle(
                           fontSize: 15, fontWeight: FontWeight.w700)),
                   Text(
-                    'Demo prediction · ${DateFormat('MMM d, h:mm a').format(p.predictedAt)}',
+                    at == null
+                        ? 'Live'
+                        : 'Live - updated ${DateFormat('MMM d, h:mm:ss a').format(at.toLocal())}',
                     style:
                         TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
                   ),
                 ],
               ),
             ),
-            _badge(DataSourceBadge.forType(p.source)),
+            _badge(),
           ]),
           const SizedBox(height: 20),
           LayoutBuilder(builder: (context, c) {
@@ -269,32 +521,98 @@ class _AiPredictionPageState extends State<AiPredictionPage> {
             ]);
           }),
           const SizedBox(height: 18),
+          const Text('Tree votes per stage',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          ...voteRows,
+          const SizedBox(height: 14),
+          const Text('Feature importance (from the trained forest)',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 2),
+          Text(
+              'pH and temperature are correlated in this data, so credit is shared between them.',
+              style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500)),
+          const SizedBox(height: 6),
+          for (final e in imp)
+            _barRow(e.key, e.value / maxImp, '${e.value.toStringAsFixed(0)}%',
+                const Color(0xFF3B82F6)),
+          const SizedBox(height: 14),
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: _green.withOpacity(0.06),
+              color: const Color(0xFFFEF3C7),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [
-                  const Icon(Icons.trending_up, size: 15, color: _green),
-                  const SizedBox(width: 6),
-                  const Text('AI Reasoning',
-                      style: TextStyle(
-                          fontSize: 12.5, fontWeight: FontWeight.w600)),
-                ]),
-                const SizedBox(height: 6),
-                Text(p.reasoning,
-                    style:
-                        TextStyle(fontSize: 12.5, color: Colors.grey.shade700)),
-              ],
+            child: Text(
+              'How much to trust this: on its own small test (the later 30% of '
+              'each training batch, $testWindows windows) this model scored '
+              '${(accuracy * 100).toStringAsFixed(1)}%. That test was one batch '
+              'per stage, so it says little about a new sample. This live '
+              'prediction is an untested use of the model and may be wrong.'
+              '${trainedAt.isEmpty ? '' : ' Model trained: $trainedAt.'}',
+              style: const TextStyle(fontSize: 12, color: Color(0xFF92400E)),
             ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _kv(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(children: [
+        Expanded(
+          child: Text(label,
+              style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600)),
+        ),
+        Text(value,
+            style:
+                const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+      ]),
+    );
+  }
+
+  Widget _barRow(String label, double fraction, String valueText, Color color) {
+    final double f = fraction.isNaN ? 0.0 : fraction.clamp(0.0, 1.0).toDouble();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(children: [
+        SizedBox(
+          width: 130,
+          child: Text(label,
+              style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700)),
+        ),
+        Expanded(
+          child: LayoutBuilder(builder: (context, c) {
+            return Stack(children: [
+              Container(
+                height: 14,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade100,
+                  borderRadius: BorderRadius.circular(7),
+                ),
+              ),
+              Container(
+                height: 14,
+                width: c.maxWidth * f,
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(7),
+                ),
+              ),
+            ]);
+          }),
+        ),
+        SizedBox(
+          width: 48,
+          child: Text(valueText,
+              textAlign: TextAlign.right,
+              style:
+                  const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+        ),
+      ]),
     );
   }
 
@@ -324,157 +642,6 @@ class _AiPredictionPageState extends State<AiPredictionPage> {
     );
   }
 
-  // ---------- Feature importance ----------
-  Widget _importanceCard(PredictionResult p) {
-    final maxVal =
-        p.importances.map((e) => e.percent).reduce((a, b) => a > b ? a : b);
-
-    return _card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [
-            const Text('Feature Importance',
-                style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
-            const Spacer(),
-            _badge(DataSourceBadge.forType(p.source)),
-          ]),
-          const SizedBox(height: 4),
-          Text('How much each input contributed to the prediction',
-              style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500)),
-          const SizedBox(height: 16),
-          for (final f in p.importances)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(children: [
-                SizedBox(
-                  width: 130,
-                  child: Text(f.label,
-                      style: TextStyle(
-                          fontSize: 12.5, color: Colors.grey.shade700)),
-                ),
-                Expanded(
-                  child: LayoutBuilder(builder: (context, c) {
-                    return Stack(children: [
-                      Container(
-                        height: 14,
-                        decoration: BoxDecoration(
-                          color: Colors.grey.shade100,
-                          borderRadius: BorderRadius.circular(7),
-                        ),
-                      ),
-                      Container(
-                        height: 14,
-                        width: c.maxWidth * (f.percent / maxVal),
-                        decoration: BoxDecoration(
-                          color: Color(f.colorValue),
-                          borderRadius: BorderRadius.circular(7),
-                        ),
-                      ),
-                    ]);
-                  }),
-                ),
-                SizedBox(
-                  width: 48,
-                  child: Text('${f.percent.toStringAsFixed(0)}%',
-                      textAlign: TextAlign.right,
-                      style: const TextStyle(
-                          fontSize: 12.5, fontWeight: FontWeight.w600)),
-                ),
-              ]),
-            ),
-        ],
-      ),
-    );
-  }
-
-  // ---------- History ----------
-  Widget _historyCard(PredictionResult p) {
-    final rows = p.history.reversed.toList(); // newest first
-
-    return _card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [
-            const Text('Prediction History',
-                style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
-            const Spacer(),
-            _badge(DataSourceBadge.forType(p.source)),
-          ]),
-          const SizedBox(height: 12),
-          for (var i = 0; i < rows.length; i++)
-            Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color:
-                    i == 0 ? _green.withOpacity(0.07) : const Color(0xFFF9FAFB),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(children: [
-                Icon(Icons.schedule, size: 16, color: Colors.grey.shade500),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(DateFormat('yyyy-MM-dd').format(rows[i].date),
-                          style: const TextStyle(fontSize: 12.5)),
-                      if (i == 0)
-                        const Text('Latest',
-                            style: TextStyle(fontSize: 10.5, color: _green)),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: _stageColor(rows[i].stage).withOpacity(0.14),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(rows[i].stage.label,
-                      style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: _stageColor(rows[i].stage))),
-                ),
-                const SizedBox(width: 16),
-                SizedBox(
-                  width: 52,
-                  child: Text(
-                      '${(rows[i].confidence * 100).toStringAsFixed(1)}%',
-                      textAlign: TextAlign.right,
-                      style: TextStyle(
-                          fontSize: 12.5, color: Colors.grey.shade700)),
-                ),
-              ]),
-            ),
-        ],
-      ),
-    );
-  }
-
-  // ---------- Empty state ----------
-  Widget _emptyState() {
-    return Padding(
-      padding: const EdgeInsets.only(top: 60),
-      child: Center(
-        child: Column(children: [
-          Icon(Icons.psychology_outlined,
-              size: 40, color: Colors.grey.shade400),
-          const SizedBox(height: 10),
-          const Text('No predictions yet',
-              style: TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 4),
-          Text('Predictions will appear here once a batch has readings',
-              style: TextStyle(color: Colors.grey.shade500, fontSize: 13)),
-        ]),
-      ),
-    );
-  }
-
   // ---------- Helpers ----------
   Widget _card({required Widget child}) {
     return Container(
@@ -488,18 +655,18 @@ class _AiPredictionPageState extends State<AiPredictionPage> {
     );
   }
 
-  Widget _badge(DataSourceBadge b) {
+  Widget _badge() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: Color(b.backgroundColorValue),
+        color: const Color(0xFFFEF3C7),
         borderRadius: BorderRadius.circular(8),
       ),
-      child: Text(b.label,
+      child: const Text('PROOF OF CONCEPT',
           style: TextStyle(
               fontSize: 10.5,
               fontWeight: FontWeight.w600,
-              color: Color(b.textColorValue))),
+              color: Color(0xFFB45309))),
     );
   }
 }

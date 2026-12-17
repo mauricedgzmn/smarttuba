@@ -1,6 +1,10 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
-import '../data/mock_profile_data.dart';
+
 import '../models/app_user.dart';
 import '../services/auth_service.dart';
 import '../widgets/app_shell.dart';
@@ -18,14 +22,17 @@ class _SettingsPageState extends State<SettingsPage> {
   static const _mint = Color(0xFFD1FAE5);
   static const _mintBorder = Color(0xFFA7F3D0);
 
-  final _auth = AuthService();
-  final _nameCtrl = TextEditingController();
-  final _locationCtrl = TextEditingController();
+  final AuthService _auth = AuthService();
+  final TextEditingController _nameCtrl = TextEditingController();
+  final ImagePicker _imagePicker = ImagePicker();
 
   AppUser? _user;
   bool _loading = true;
   bool _editing = false;
   bool _saving = false;
+  bool _uploadingPhoto = false;
+
+  Uint8List? _photoPreview;
 
   @override
   void initState() {
@@ -36,75 +43,175 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void dispose() {
     _nameCtrl.dispose();
-    _locationCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
-    AppUser? user;
     try {
-      user = await _auth.getCurrentAppUser();
+      final user = await _auth.getCurrentAppUser();
+
+      if (!mounted) return;
+
+      setState(() {
+        _user = user;
+        _loading = false;
+      });
     } catch (_) {
-      user = null;
+      if (!mounted) return;
+
+      setState(() {
+        _loading = false;
+      });
+
+      _showMessage('Could not load your profile. Please try again.');
     }
-    if (!mounted) return;
-    setState(() {
-      _user = user;
-      _loading = false;
-    });
   }
 
   String get _displayName {
-    final n = _user?.fullName.trim() ?? '';
-    if (n.isNotEmpty) return n;
+    final name = _user?.fullName.trim() ?? '';
+
+    if (name.isNotEmpty) return name;
+
     return _auth.fallbackName ?? 'Your name';
   }
 
-  String get _roleLabel => _user?.role == UserRole.expert
-      ? 'IT expert / evaluator'
-      : 'Tuba producer';
-
-  String get _locationText {
-    final l = _user?.location?.trim() ?? '';
-    return l.isEmpty ? '—' : l;
+  String get _roleLabel {
+    return _user?.role == UserRole.expert
+        ? 'IT expert / evaluator'
+        : 'Tuba Producer';
   }
 
   void _startEdit() {
     _nameCtrl.text = _user?.fullName.trim().isNotEmpty == true
         ? _user!.fullName
         : (_auth.fallbackName ?? '');
-    _locationCtrl.text = _user?.location ?? '';
-    setState(() => _editing = true);
+
+    setState(() {
+      _editing = true;
+    });
+  }
+
+  void _cancelEdit() {
+    _nameCtrl.clear();
+
+    setState(() {
+      _editing = false;
+    });
   }
 
   Future<void> _save() async {
     final name = _nameCtrl.text.trim();
+
     if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter your name')),
-      );
+      _showMessage('Please enter your full name.');
       return;
     }
-    setState(() => _saving = true);
+
+    setState(() {
+      _saving = true;
+    });
+
     try {
-      await _auth.updateProfile(
-        fullName: name,
-        location: _locationCtrl.text.trim(),
-      );
-      await _load();
+      await _auth.updateProfile(fullName: name);
+
       if (!mounted) return;
-      setState(() => _editing = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Profile updated')),
-      );
-    } catch (e) {
+
+      setState(() {
+        _user = AppUser(
+          uid: _user?.uid ?? _auth.currentUser!.uid,
+          fullName: name,
+          email: _user?.email ?? _auth.currentUser?.email ?? '',
+          role: _user?.role ?? UserRole.producer,
+          photoUrl: _user?.photoUrl,
+        );
+        _editing = false;
+      });
+
+      _showMessage('Profile updated successfully.');
+    } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not save profile: $e')),
-      );
+
+      _showMessage('Could not update your profile. Please try again.');
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted) {
+        setState(() {
+          _saving = false;
+        });
+      }
     }
+  }
+
+  Future<void> _changePhoto() async {
+    if (_uploadingPhoto || _saving) return;
+
+    try {
+      final XFile? image = await _imagePicker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 512,
+        maxHeight: 512,
+        imageQuality: 50,
+      );
+
+      if (image == null || !mounted) return;
+
+      final bytes = await image.readAsBytes();
+
+      if (bytes.isEmpty) {
+        _showMessage('The selected image could not be read.');
+        return;
+      }
+
+      // The service enforces the final size limit.
+      setState(() {
+        _photoPreview = bytes;
+        _uploadingPhoto = true;
+      });
+
+      await _auth.uploadProfilePhoto(image);
+
+      if (!mounted) return;
+
+      // Read the updated profile, including its saved photo.
+      final updatedUser = await _auth.getCurrentAppUser();
+
+      if (!mounted) return;
+
+      setState(() {
+        _user = updatedUser;
+        _photoPreview = null;
+      });
+
+      _showMessage('Profile photo updated successfully.');
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _photoPreview = null;
+      });
+
+      final message = error is ArgumentError
+          ? error.message.toString()
+          : 'Could not save your photo. Please check your internet '
+              'connection and Firestore permissions, then try again.';
+
+      _showMessage(message);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _uploadingPhoto = false;
+        });
+      }
+    }
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message)),
+      );
   }
 
   @override
@@ -112,7 +219,9 @@ class _SettingsPageState extends State<SettingsPage> {
     return AppShell(
       currentRoute: '/settings',
       child: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(
+              child: CircularProgressIndicator(),
+            )
           : SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(28, 20, 28, 40),
               child: Align(
@@ -122,17 +231,18 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('My Profile',
-                          style: TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF111827))),
+                      const Text(
+                        'My Profile',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF111827),
+                        ),
+                      ),
                       const SizedBox(height: 16),
                       _headerCard(),
                       const SizedBox(height: 16),
                       _detailsCard(),
-                      const SizedBox(height: 16),
-                      _activityCard(),
                     ],
                   ),
                 ),
@@ -140,8 +250,6 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
     );
   }
-
-  // ---------- Cards ----------
 
   Widget _card({required Widget child}) {
     return Container(
@@ -156,35 +264,125 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _headerCard() {
-    final initial =
-        _displayName.isNotEmpty ? _displayName[0].toUpperCase() : 'U';
-    final verified = _auth.currentUser?.emailVerified ?? false;
+  Widget _avatar(String displayName) {
+    final initial = displayName.isNotEmpty ? displayName[0].toUpperCase() : 'U';
+    final photoUrl = _user?.photoUrl;
 
-    return _card(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    Widget fallback() {
+      return Container(
+        alignment: Alignment.center,
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFF10B981),
+              Color(0xFFEAB308),
+            ],
+          ),
+        ),
+        child: Text(
+          initial,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 24,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      );
+    }
+
+    Widget savedPhoto() {
+      if (photoUrl == null || photoUrl.isEmpty) {
+        return fallback();
+      }
+
+      if (photoUrl.startsWith('data:image/')) {
+        try {
+          final commaIndex = photoUrl.indexOf(',');
+
+          if (commaIndex < 0) return fallback();
+
+          final encoded = photoUrl.substring(commaIndex + 1);
+
+          return Image.memory(
+            base64Decode(encoded),
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => fallback(),
+          );
+        } catch (_) {
+          return fallback();
+        }
+      }
+
+      return Image.network(
+        photoUrl,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => fallback(),
+      );
+    }
+
+    return SizedBox(
+      width: 82,
+      height: 82,
+      child: Stack(
         children: [
-          Container(
-            width: 64,
-            height: 64,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFF10B981), Color(0xFFEAB308)],
+          Positioned.fill(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: _photoPreview != null
+                  ? Image.memory(
+                      _photoPreview!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => fallback(),
+                    )
+                  : savedPhoto(),
+            ),
+          ),
+          Positioned(
+            right: 0,
+            bottom: 0,
+            child: Material(
+              color: _green,
+              shape: const CircleBorder(),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: _uploadingPhoto || _saving ? null : _changePhoto,
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: _uploadingPhoto
+                      ? const SizedBox(
+                          width: 17,
+                          height: 17,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(
+                          Icons.camera_alt_outlined,
+                          size: 17,
+                          color: Colors.white,
+                        ),
+                ),
               ),
             ),
-            child: Text(initial,
-                style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w700)),
           ),
-          const SizedBox(width: 16),
-          Expanded(
+        ],
+      ),
+    );
+  }
+
+  Widget _headerCard() {
+    final displayName = _displayName;
+
+    return _card(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < 480;
+          final avatar = _avatar(displayName);
+
+          final nameAndRole = Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -193,77 +391,84 @@ class _SettingsPageState extends State<SettingsPage> {
                 else
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
-                    child: Text(_displayName,
-                        style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF111827))),
+                    child: Text(
+                      displayName,
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF111827),
+                      ),
+                    ),
                   ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
-                  runSpacing: 4,
+                  runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 2),
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
                       decoration: BoxDecoration(
                         color: _teal,
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: Text(_roleLabel,
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w600)),
+                      child: Text(
+                        _roleLabel,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ),
-                    Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(
-                          verified
-                              ? Icons.verified_user_outlined
-                              : Icons.error_outline,
-                          size: 13,
-                          color: verified ? _green : Colors.orange),
-                      const SizedBox(width: 3),
-                      Text(verified ? 'Verified' : 'Email not verified',
-                          style: TextStyle(
-                              fontSize: 10.5,
-                              color: verified ? _green : Colors.orange)),
-                    ]),
                     if (_editing)
-                      InkWell(
-                        onTap: _saving
-                            ? null
-                            : () => setState(() => _editing = false),
-                        child: Text('Cancel',
-                            style: TextStyle(
-                                fontSize: 11,
-                                color: Colors.grey.shade600,
-                                decoration: TextDecoration.underline)),
+                      TextButton(
+                        onPressed: _saving ? null : _cancelEdit,
+                        child: const Text('Cancel'),
                       ),
                   ],
                 ),
+                if (_uploadingPhoto) ...[
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Saving profile photo...',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF065F46),
+                    ),
+                  ),
+                ],
               ],
             ),
-          ),
-          const SizedBox(width: 12),
-          _editing
+          );
+
+          final actionButton = _editing
               ? FilledButton.icon(
                   onPressed: _saving ? null : _save,
                   style: FilledButton.styleFrom(
                     backgroundColor: _green,
                     shape: const StadiumBorder(),
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 18, vertical: 12),
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
                   ),
                   icon: _saving
                       ? const SizedBox(
                           width: 14,
                           height: 14,
                           child: CircularProgressIndicator(
-                              strokeWidth: 2, color: Colors.white))
-                      : const Icon(Icons.save_outlined, size: 16),
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(
+                          Icons.save_outlined,
+                          size: 16,
+                        ),
                   label: const Text('Save'),
                 )
               : FilledButton.icon(
@@ -274,132 +479,128 @@ class _SettingsPageState extends State<SettingsPage> {
                     elevation: 0,
                     shape: const StadiumBorder(),
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 18, vertical: 12),
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
                   ),
-                  icon: const Icon(Icons.edit_outlined, size: 16),
+                  icon: const Icon(
+                    Icons.edit_outlined,
+                    size: 16,
+                  ),
                   label: const Text('Edit'),
+                );
+
+          if (compact) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    avatar,
+                    const SizedBox(width: 14),
+                    nameAndRole,
+                  ],
                 ),
-        ],
+                const SizedBox(height: 16),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: actionButton,
+                ),
+              ],
+            );
+          }
+
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              avatar,
+              const SizedBox(width: 16),
+              nameAndRole,
+              const SizedBox(width: 12),
+              actionButton,
+            ],
+          );
+        },
       ),
     );
   }
 
   Widget _detailsCard() {
-    final created = _auth.currentUser?.metadata.creationTime;
-    final verified = _auth.currentUser?.emailVerified ?? false;
-    final email = _auth.currentUser?.email ?? _user?.email ?? '—';
+    final user = _auth.currentUser;
+    final created = user?.metadata.creationTime;
+    final email = user?.email ?? _user?.email ?? '—';
 
     return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Account Details',
-              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500)),
-          const SizedBox(height: 16),
-          _detailRow(Icons.mail_outline, 'Email Address', Text(email)),
-          const SizedBox(height: 14),
-          _detailRow(
-            Icons.location_on_outlined,
-            'Location',
-            _editing
-                ? _field(_locationCtrl, 'e.g. Catalunan Grande, Davao City')
-                : Text(_locationText),
+          const Text(
+            'Account Details',
+            style: TextStyle(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF111827),
+            ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 18),
+          _detailRow(
+            Icons.mail_outline,
+            'Email Address',
+            Text(email),
+          ),
+          const SizedBox(height: 18),
           _detailRow(
             Icons.calendar_today_outlined,
             'Member Since',
-            Text(created == null
-                ? '—'
-                : DateFormat('yyyy-MM-dd').format(created)),
+            Text(
+              created == null ? '—' : DateFormat('yyyy-MM-dd').format(created),
+            ),
           ),
-          const SizedBox(height: 14),
-          _detailRow(Icons.shield_outlined, 'Account Status',
-              Text(verified ? 'Verified' : 'Not verified')),
         ],
       ),
     );
   }
 
-  Widget _activityCard() {
-    Widget tile(String value, String label) => Expanded(
-          child: Container(
-            padding: const EdgeInsets.symmetric(vertical: 14),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF0FDF9),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Column(children: [
-              Text(value,
-                  style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: _green)),
-              const SizedBox(height: 2),
-              Text(label,
-                  style: TextStyle(fontSize: 11, color: Colors.grey.shade700)),
-            ]),
-          ),
-        );
-
-    return _card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [
-            const Text('Activity Summary',
-                style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500)),
-            const Spacer(),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: const Color(0xFFE5E7EB),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Text('DEMO DATA',
-                  style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF4B5563))),
-            ),
-          ]),
-          const SizedBox(height: 14),
-          Row(children: [
-            tile('${MockProfileSummary.totalBatches}', 'Total Batches'),
-            const SizedBox(width: 12),
-            tile('${MockProfileSummary.activeBatches}', 'Active Batches'),
-            const SizedBox(width: 12),
-            tile(MockProfileSummary.avgQuality, 'Avg Quality'),
-          ]),
-        ],
-      ),
-    );
-  }
-
-  // ---------- Small helpers ----------
-
-  Widget _detailRow(IconData icon, String label, Widget value) {
+  Widget _detailRow(
+    IconData icon,
+    String label,
+    Widget value,
+  ) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
           width: 34,
           height: 34,
-          decoration: const BoxDecoration(color: _mint, shape: BoxShape.circle),
-          child: Icon(icon, size: 16, color: _green),
+          decoration: const BoxDecoration(
+            color: _mint,
+            shape: BoxShape.circle,
+          ),
+          child: Icon(
+            icon,
+            size: 16,
+            color: _green,
+          ),
         ),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(label,
-                  style: const TextStyle(
-                      fontSize: 11.5, color: Color(0xFF065F46))),
-              const SizedBox(height: 2),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  color: Color(0xFF065F46),
+                ),
+              ),
+              const SizedBox(height: 4),
               DefaultTextStyle.merge(
-                style:
-                    const TextStyle(fontSize: 13.5, color: Color(0xFF111827)),
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  color: Color(0xFF111827),
+                ),
                 child: value,
               ),
             ],
@@ -409,17 +610,27 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _field(TextEditingController c, String hint) {
+  Widget _field(
+    TextEditingController controller,
+    String hint,
+  ) {
     return TextField(
-      controller: c,
-      style: const TextStyle(fontSize: 13.5),
+      controller: controller,
+      textCapitalization: TextCapitalization.words,
+      enabled: !_saving,
+      style: const TextStyle(
+        fontSize: 13.5,
+        color: Color(0xFF111827),
+      ),
       decoration: InputDecoration(
         hintText: hint,
         isDense: true,
         filled: true,
         fillColor: _mint,
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 12,
+        ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(24),
           borderSide: const BorderSide(color: _mintBorder),
@@ -430,7 +641,10 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(24),
-          borderSide: const BorderSide(color: _green, width: 1.5),
+          borderSide: const BorderSide(
+            color: _green,
+            width: 1.5,
+          ),
         ),
       ),
     );

@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:go_router/go_router.dart';
+
 import 'pages/login_page.dart';
 import 'pages/register_page.dart';
 import 'pages/dashboard_page.dart';
@@ -9,10 +13,16 @@ import 'pages/batch_detail_page.dart';
 import 'pages/fermentation_input_page.dart';
 import 'pages/live_monitoring_page.dart';
 import 'pages/ai_prediction_page.dart';
-import 'pages/recommendations_page.dart'; // NEW
+import 'pages/recommendations_page.dart';
 import 'pages/reports_page.dart';
 import 'pages/notifications_page.dart';
 import 'firebase_options.dart';
+
+/// Address of the computer running the Firebase emulators.
+/// Default keeps the normal PC workflow. For a phone on the same Wi-Fi run:
+///   --dart-define=EMU_HOST=192.168.1.20
+const String _emuHost =
+    String.fromEnvironment('EMU_HOST', defaultValue: '127.0.0.1');
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -21,41 +31,70 @@ Future<void> main() async {
     options: DefaultFirebaseOptions.currentPlatform,
   );
 
+  // Connect Flutter Web to the local Firebase emulators.
+  if (kIsWeb) {
+    FirebaseFirestore.instance.useFirestoreEmulator(
+      _emuHost,
+      8080,
+    );
+    FirebaseStorage.instance.useStorageEmulator(
+      _emuHost,
+      9199,
+    );
+  }
+
   runApp(const SmartTubaApp());
 }
 
 final GoRouter _router = GoRouter(
   initialLocation: '/login',
   routes: [
-    GoRoute(path: '/login', builder: (context, state) => const LoginPage()),
     GoRoute(
-        path: '/register', builder: (context, state) => const RegisterPage()),
-    GoRoute(
-        path: '/dashboard', builder: (context, state) => const DashboardPage()),
-    GoRoute(
-        path: '/settings', builder: (context, state) => const SettingsPage()),
-    GoRoute(
-      path: '/batch/:id',
-      builder: (context, state) =>
-          BatchDetailPage(batchId: state.pathParameters['id']!),
+      path: '/login',
+      builder: (context, state) => const LoginPage(),
     ),
     GoRoute(
-        path: '/fermentation-input',
-        builder: (context, state) => const FermentationInputPage()),
+      path: '/register',
+      builder: (context, state) => const RegisterPage(),
+    ),
     GoRoute(
-        path: '/live-monitoring',
-        builder: (context, state) => const LiveMonitoringPage()),
+      path: '/dashboard',
+      builder: (context, state) => const DashboardPage(),
+    ),
     GoRoute(
-        path: '/ai-prediction',
-        builder: (context, state) => const AiPredictionPage()),
-    // NEW
+      path: '/settings',
+      builder: (context, state) => const SettingsPage(),
+    ),
     GoRoute(
-        path: '/recommendations',
-        builder: (context, state) => const RecommendationsPage()),
-    GoRoute(path: '/reports', builder: (context, state) => const ReportsPage()),
+      path: '/batch/:id',
+      builder: (context, state) => BatchDetailPage(
+        batchId: state.pathParameters['id']!,
+      ),
+    ),
     GoRoute(
-        path: '/notifications',
-        builder: (context, state) => const NotificationsPage()),
+      path: '/fermentation-input',
+      builder: (context, state) => const FermentationInputPage(),
+    ),
+    GoRoute(
+      path: '/live-monitoring',
+      builder: (context, state) => const LiveMonitoringPage(),
+    ),
+    GoRoute(
+      path: '/ai-prediction',
+      builder: (context, state) => const AiPredictionPage(),
+    ),
+    GoRoute(
+      path: '/recommendations',
+      builder: (context, state) => const RecommendationsPage(),
+    ),
+    GoRoute(
+      path: '/reports',
+      builder: (context, state) => const ReportsPage(),
+    ),
+    GoRoute(
+      path: '/notifications',
+      builder: (context, state) => const NotificationsPage(),
+    ),
   ],
 );
 

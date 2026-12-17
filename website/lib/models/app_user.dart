@@ -6,7 +6,6 @@ class AppUser {
   final String email;
   final UserRole role;
   final String? photoUrl;
-  final String? location;
 
   AppUser({
     required this.uid,
@@ -14,7 +13,6 @@ class AppUser {
     required this.email,
     required this.role,
     this.photoUrl,
-    this.location,
   });
 
   Map<String, dynamic> toMap() {
@@ -23,18 +21,16 @@ class AppUser {
       'email': email,
       'role': role.name,
       'photoUrl': photoUrl,
-      'location': location,
     };
   }
 
   factory AppUser.fromMap(String uid, Map<String, dynamic> map) {
     return AppUser(
       uid: uid,
-      fullName: map['fullName'] ?? '',
-      email: map['email'] ?? '',
-      role: (map['role'] == 'expert') ? UserRole.expert : UserRole.producer,
-      photoUrl: map['photoUrl'],
-      location: map['location'],
+      fullName: map['fullName'] as String? ?? '',
+      email: map['email'] as String? ?? '',
+      role: map['role'] == 'expert' ? UserRole.expert : UserRole.producer,
+      photoUrl: map['photoUrl'] as String?,
     );
   }
 }

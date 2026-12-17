@@ -49,10 +49,8 @@ class DataSourceBadge {
 // Current data source for temperature & pH. Flip to
 // DataSourceType.live once the ESP32 is actually streaming
 // readings into Firestore — nothing else needs to change.
-const DataSourceType temperatureDataSource = DataSourceType.demo;
-const DataSourceType pHDataSource = DataSourceType.demo;
-// Brix is always manual by hardware design (handheld refractometer),
-// this is not expected to change.
+const DataSourceType temperatureDataSource = DataSourceType.live;
+const DataSourceType pHDataSource = DataSourceType.live;
 const DataSourceType brixDataSource = DataSourceType.manual;
 
 const double mockCurrentTemperature = 28.6;

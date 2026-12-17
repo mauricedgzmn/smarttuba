@@ -36,6 +36,10 @@ class Batch {
   final String notes;
   final FermentationStage stage;
 
+  /// Download URL of the bottle photo in Firebase Storage.
+  /// Empty string when the producer didn't upload one.
+  final String bottleImageUrl;
+
   // Manually entered initial readings from the form (not sensor data).
   final double temperature;
   final double pH;
@@ -54,6 +58,7 @@ class Batch {
     required this.coconutVariety,
     required this.location,
     this.notes = '',
+    this.bottleImageUrl = '',
     required this.stage,
     required this.temperature,
     required this.pH,
@@ -74,6 +79,7 @@ class Batch {
       coconutVariety: coconutVariety,
       location: location,
       notes: notes,
+      bottleImageUrl: bottleImageUrl,
       stage: stage,
       temperature: temperature,
       pH: pH,
@@ -94,6 +100,7 @@ class Batch {
       'coconutVariety': coconutVariety,
       'location': location,
       'notes': notes,
+      'bottleImageUrl': bottleImageUrl,
       'stage': stage.name,
       'temperature': temperature,
       'pH': pH,
@@ -122,6 +129,7 @@ class Batch {
       coconutVariety: map['coconutVariety'] ?? '',
       location: map['location'] ?? '',
       notes: map['notes'] ?? '',
+      bottleImageUrl: map['bottleImageUrl'] ?? '',
       stage: FermentationStage.values.firstWhere(
         (s) => s.name == map['stage'],
         orElse: () => FermentationStage.fresh,
