@@ -1,0 +1,28 @@
+SmartTuba model evaluation (PROOF OF CONCEPT, one batch per stage)
+Windows: 167  (train 116, test 51)
+Window length: 30 min, minimum 30 readings
+Split: first 70% of each batch in time order = train, last 30% = test
+There is NO validation set and NO unseen batch.
+Train windows per stage: {np.str_('bahal'): 35, np.str_('fresh'): 46, np.str_('bahalina'): 35}
+Test windows per stage:  {np.str_('bahal'): 15, np.str_('fresh'): 20, np.str_('bahalina'): 16}
+
+Test accuracy:  0.667   (train_save_windows.py printed 0.667)
+Train accuracy: 0.983   (windows the model was trained on)
+
+Stage      Precision    Recall        F1  Test windows
+bahal          1.000     0.333     0.500            15
+bahalina       0.909     0.625     0.741            16
+fresh          0.543     0.950     0.691            20
+Macro avg      0.817     0.636     0.644
+Weighted       0.792     0.667     0.650
+
+Confusion matrix (rows = saved label, columns = predicted)
+                pred bahal pred bahalina    pred fresh
+true bahal               5             0            10
+true bahalina             0            10             6
+true fresh               0             1            19
+
+Caveats: the test windows are the later part of the same three batches
+the model trained on, so this measures following one jar over time, not
+recognizing a new sample. Fresh and Bahalina labels are doubtful, and pH
+is uncalibrated against a reference and follows temperature.

@@ -1,0 +1,23 @@
+{
+  "trained_at": "2026-11-01T07:13:17.695214+00:00",
+  "test_accuracy": 0.667,
+  "train_windows": 116,
+  "test_windows": 51,
+  "features": [
+    "mean temperature",
+    "mean pH",
+    "pH variation",
+    "pH slope per hour"
+  ],
+  "labels": [
+    "bahal",
+    "bahalina",
+    "fresh"
+  ],
+  "importances": {
+    "mean temperature": 38.1,
+    "mean pH": 45.6,
+    "pH variation": 7.9,
+    "pH slope per hour": 8.3
+  }
+}

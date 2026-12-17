@@ -50,3 +50,7 @@ emulator-backup-*/
 firebase-export-*/
 ml_backup_*/
 main_backup.cpp.txt
+
+# Raw data and old model stay local
+ml/*.csv
+ml/smarttuba_rf.joblib

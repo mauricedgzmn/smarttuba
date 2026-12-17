@@ -1,0 +1,127 @@
+{
+  "generatedAt": "2026-10-30T13:33:39",
+  "model": {
+    "type": "RandomForestClassifier",
+    "windowMinutes": 30,
+    "trainWindows": 116,
+    "testWindows": 51,
+    "testAccuracy": 0.667,
+    "note": "Proof of concept: one batch per stage, time-ordered split."
+  },
+  "importances": {
+    "mean temperature": 38.1,
+    "mean pH": 45.6,
+    "pH variation": 7.9,
+    "pH slope per hour": 8.3
+  },
+  "batches": [
+    {
+      "batchId": "FnYF0zB2Yi7qCRpgI9wP",
+      "batchName": "Bahal",
+      "savedStage": "bahal",
+      "latestWindowStartLocal": "2026-10-29T10:14+00:00",
+      "latestWindowIsHeldOut": true,
+      "predictedStage": "bahal",
+      "confidence": 0.871,
+      "probabilities": {
+        "bahal": 0.871,
+        "bahalina": 0.068,
+        "fresh": 0.061
+      },
+      "inputs": {
+        "meanTemperature": 27.38,
+        "meanPH": 4.03,
+        "pHVariation": 0.021,
+        "pHSlopePerHour": 0.07
+      },
+      "history": [
+        {
+          "date": "2026-10-28",
+          "stage": "bahal",
+          "share": 1.0,
+          "windows": 29,
+          "testWindows": 0
+        },
+        {
+          "date": "2026-10-29",
+          "stage": "bahal",
+          "share": 0.524,
+          "windows": 21,
+          "testWindows": 15
+        }
+      ]
+    },
+    {
+      "batchId": "j633ayb9PaDdFaBaALz3",
+      "batchName": "freshly harvested tuba",
+      "savedStage": "fresh",
+      "latestWindowStartLocal": "2026-10-28T09:38+00:00",
+      "latestWindowIsHeldOut": true,
+      "predictedStage": "fresh",
+      "confidence": 0.688,
+      "probabilities": {
+        "bahal": 0.078,
+        "bahalina": 0.234,
+        "fresh": 0.688
+      },
+      "inputs": {
+        "meanTemperature": 27.42,
+        "meanPH": 3.8,
+        "pHVariation": 0.021,
+        "pHSlopePerHour": 0.014
+      },
+      "history": [
+        {
+          "date": "2026-10-27",
+          "stage": "fresh",
+          "share": 0.957,
+          "windows": 46,
+          "testWindows": 0
+        },
+        {
+          "date": "2026-10-28",
+          "stage": "fresh",
+          "share": 0.95,
+          "windows": 20,
+          "testWindows": 20
+        }
+      ]
+    },
+    {
+      "batchId": "uENkjkhYp33HFOkcRyAJ",
+      "batchName": "Bahalina",
+      "savedStage": "bahalina",
+      "latestWindowStartLocal": "2026-10-30T11:42+00:00",
+      "latestWindowIsHeldOut": true,
+      "predictedStage": "fresh",
+      "confidence": 0.483,
+      "probabilities": {
+        "bahal": 0.275,
+        "bahalina": 0.242,
+        "fresh": 0.483
+      },
+      "inputs": {
+        "meanTemperature": 26.52,
+        "meanPH": 3.73,
+        "pHVariation": 0.056,
+        "pHSlopePerHour": 1.282
+      },
+      "history": [
+        {
+          "date": "2026-10-29",
+          "stage": "bahalina",
+          "share": 1.0,
+          "windows": 27,
+          "testWindows": 0
+        },
+        {
+          "date": "2026-10-30",
+          "stage": "bahalina",
+          "share": 0.75,
+          "windows": 24,
+          "testWindows": 16
+        }
+      ]
+    }
+  ]
+}
