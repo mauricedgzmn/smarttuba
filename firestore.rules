@@ -1,1 +1,93 @@
- rules_version = '2'; service cloud.firestore { match /databases/{database}/documents { match /{document=**} { allow read, write: if request.auth != null; } } }
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // The batch already exists and belongs to the signed-in user.
+    function ownsBatch(batchId) {
+      return signedIn() &&
+        get(/databases/$(database)/documents/batches/$(batchId)).data.userId == request.auth.uid;
+    }
+
+    // The batch will belong to the signed-in user once this request's
+    // writes finish. Needed because the app creates a batch, the device
+    // assignment and the first Brix reading in ONE write.
+    function willOwnBatch(batchId) {
+      return signedIn() &&
+        getAfter(/databases/$(database)/documents/batches/$(batchId)).data.userId == request.auth.uid;
+    }
+
+    // ---------- users: each person reads and writes only their own profile ----------
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // ---------- batches ----------
+    match /batches/{batchId} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+
+      // The owner can edit, but cannot hand the batch to someone else.
+      allow update: if signedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == resource.data.userId;
+
+      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+
+      match /sensor_readings/{readingId} {
+        allow read, delete: if ownsBatch(batchId);
+
+        allow create: if willOwnBatch(batchId)
+          && request.resource.data.temperature is number
+          && request.resource.data.temperature >= -55
+          && request.resource.data.temperature <= 125
+          && request.resource.data.pH is number
+          && request.resource.data.pH >= 0
+          && request.resource.data.pH <= 14;
+        // no update: readings are never edited
+      }
+
+      match /brix_readings/{readingId} {
+        allow read, delete: if ownsBatch(batchId);
+
+        allow create: if willOwnBatch(batchId)
+          && request.resource.data.brix is number
+          && request.resource.data.brix >= 0
+          && request.resource.data.brix <= 32;
+      }
+    }
+
+    // ---------- the one ESP32 ----------
+    match /devices/{deviceId} {
+      allow read: if signedIn();
+
+      // activeBatchId may only point to a batch the writer owns
+      // (or be removed).
+      allow create, update: if signedIn()
+        && (!('activeBatchId' in request.resource.data)
+            || (request.resource.data.activeBatchId is string
+                && willOwnBatch(request.resource.data.activeBatchId)));
+
+      match /prediction/{docId} {
+        allow read: if signedIn();
+        allow write: if signedIn()
+          && (request.resource.data.get('batchId', '') == ''
+              || willOwnBatch(request.resource.data.batchId));
+      }
+
+      match /prediction_history/{docId} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && (request.resource.data.get('batchId', '') == ''
+              || willOwnBatch(request.resource.data.batchId));
+      }
+    }
+
+    // Everything else (including users/{uid}/notifications) is denied.
+  }
+}
